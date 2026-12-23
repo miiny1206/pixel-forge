@@ -14,14 +14,16 @@ from PIL import Image as PILImage
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import forge
+from . import forge, motion as motions
 
 server = MCPServer('pixel-forge', instructions=(
     'Pixel art that stays pixel art: every result is on one grid, on a palette, with real '
     'transparency. create draws from text (a model call, ~1 min); create_set draws a matching '
     'set in one picture; animate turns a finished sprite into a loop on the same canvas; edit '
-    'changes one thing; pixelize turns a picture you already have (another tool\'s render, an '
-    'upscale) into a sprite without a model call; look shows any PNG zoomed. Palette specs: '
+    'changes one thing. These need no model and no key: pixelize turns any picture, an SVG '
+    'you write yourself included, into a sprite; moods does the same for a character\'s '
+    'expressions, on one grid; move makes a sprite breathe, blink, hop, walk, in motions you '
+    'can also write yourself, and never redraws it, so prefer it to animate; look shows any PNG zoomed. Palette specs: '
     'a preset (see palettes), comma-separated hex, or a PNG/folder whose colours are the palette.'))
 
 
@@ -119,15 +121,61 @@ def edit(sprite: str, out: str, prompt: str, palette: str = '', lock: str = '',
 
 @server.tool()
 def pixelize(picture: str, out: str, size: str = '', palette: str = '', colors: int = 16,
-             bg: str = ''):
-    """A picture you already have (another generator's render, a soft upscale) -> a real
-    sprite: snapped to the grid it was drawn on, flat background keyed out, fitted into
-    size WxH if given, put on a palette. No model call. bg is the background hex (default:
-    the border colour). Not for art that is already one pixel per pixel."""
+             bg: str = '', method: str = 'auto'):
+    """Any picture -> a real sprite, no model call. Drawn on a grid (another generator's pixel
+    art, a soft upscale): snapped back onto it. Not drawn on one (an .svg, a smooth render):
+    reduced to size WxH (default 48x48) keeping its lines. method auto | snap | reduce. bg is
+    the background hex (default: the border colour). To draw a sprite with no image model,
+    write an SVG (viewBox 240x240, flat fills, strokes of 7-10, few details) and pixelize it.
+    Not for art that is already one pixel per pixel."""
     out = _path(out)
     log = _run(forge.pixelize, _path(picture), out, _size(size), palette or None, colors,
-               bg.lstrip('#') or None)
+               bg.lstrip('#') or None, method)
     return _answer(log, [out], out)
+
+
+@server.tool()
+def moods(pictures: list[str], outdir: str, size: str = '48x48', palette: str = '',
+          colors: int = 16, bg: str = ''):
+    """Pictures of ONE character on the same canvas (its expressions, its outfits; .svg or
+    .png) -> sprites on one grid, one palette, one position, no model call: only what differs
+    between the pictures differs between the sprites."""
+    outdir = _path(outdir)
+    log = _run(forge.moods, [_path(p) for p in pictures], outdir, forge.size(size), palette or None,
+               colors, bg.lstrip('#') or None)
+    files = [os.path.join(outdir, os.path.splitext(os.path.basename(p))[0] + '.png') for p in pictures]
+    return _answer(log, files, os.path.join(outdir, 'moods_contact.png'))
+
+
+@server.tool()
+def move(sprite: str, outdir: str, motion: str = 'idle', custom: dict | None = None, eyes: str = '',
+         strength: float = 1.0, smooth: int = 4, fps: int = 30):
+    """Animate a finished sprite with no model call: its own pixels are moved, never redrawn,
+    so nothing shimmers. motion: idle, happy, hop, sway, walk, wave, nod, no, sad, sleep,
+    float, shock, or all. The limbs and eyes are found by themselves; loose parts swing on
+    springs. eyes "x,y,w,h;x,y,w,h" corrects them, "none" leaves the face as drawn.
+
+    smooth: parts move by 1/smooth of an art pixel and frames come out smooth times the
+    sprite's size (4: fluid, for a phone or a page); 1: whole pixels at the sprite's own size,
+    for a strict-grid game.
+
+    custom writes a new motion instead: {"name": "bow", "ms": 900, "tracks": {"stretch":
+    [[0, 0], [0.5, -0.12, "out"], [1, 0]], "eyes": [[0, "shut"]]}}. Keys are [time 0..1, value,
+    ease]; without an ease the curve runs smoothly through the key; values are fractions of the sprite's height; tracks: stretch, lift, slide, lean,
+    top, side, wave, step (feet, +1/-1), eyes (open, half, shut, happy, sad); ease: in, out, inout,
+    linear, step. Start and end each track on the same value to loop."""
+    outdir = _path(outdir)
+    log = _run(motions.move, _path(sprite), outdir, custom or motion, eyes or None, strength,
+               smooth=smooth, fps=fps)
+    names = [custom.get('name', 'custom')] if custom else list(motions.MOTIONS) if motion == 'all' \
+        else [os.path.splitext(os.path.basename(motion))[0]]
+    fdir = os.path.join(outdir, names[0], 'frames')
+    shown = os.path.join(outdir, names[0], 'frames_contact.png')
+    files = sorted(os.listdir(fdir))
+    some = [files[i * len(files) // 10] for i in range(10)] if len(files) > 10 else files
+    forge.contact([PILImage.open(os.path.join(fdir, f)) for f in some], shown, zoom=max(1, 3 // smooth))
+    files = [os.path.join(outdir, n, f) for n in names for f in ('sheet.png', 'sheet.json', 'anim.webp')]
+    return _answer(log, files + [os.path.join(outdir, 'rig.json')], shown)
 
 
 @server.tool()

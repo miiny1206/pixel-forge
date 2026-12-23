@@ -5,9 +5,31 @@
 An image model draws; deterministic tools put the result back on one pixel grid, on a
 palette, with real transparency, and keep animation frames from shimmering. Draw a sprite
 from a sentence, animate it on a fixed canvas, edit one detail, or turn any off-grid
-render into a clean sprite, with any OpenAI-compatible image endpoint.
+render into a clean sprite, with any OpenAI-compatible image endpoint. Or with none at all:
+an SVG or any picture becomes a sprite, and the sprite moves, on your machine.
 
 ![original frames (top) and redrawn frames (bottom): same grid, palette, canvases and poses](docs/compare.png)
+
+## No model, no key
+
+```sh
+pixel-forge pixelize dragon.svg dragon.png --size 64x64      # any picture -> a sprite
+pixel-forge moods faces/ out/faces --size 64x64              # its expressions, on one grid
+pixel-forge move dragon.png out/dragon --motion all          # idle, happy, walk, sleep ...
+```
+
+![a sprite and its loops, made without a model](docs/move.png)
+
+- **pixelize** picks the colours, tries every position of the pixel grid, keeps lines thinner
+  than a pixel and cleans the outline. Detailed faces want 48x48 or more.
+- **move** finds the limbs and the eyes and moves the sprite's own pixels: nothing is
+  redrawn, so there is no shimmer, no new colour and nothing to clean up. Ears, tails and
+  curls hang on springs. Parts move by a quarter of an art pixel, 30 times a second, so
+  frames come out 4x the sprite's size; `--smooth 1` keeps to whole pixels, for a game with a
+  strict grid. Twelve motions are built in; a new one is a few lines of
+  JSON (see `pixel-forge move`), which an agent can write from a sentence.
+- It cannot turn a character round or draw a pose the sprite does not hold. That is what
+  `animate`, with a model, is for.
 
 ## Install
 
@@ -17,7 +39,7 @@ render into a clean sprite, with any OpenAI-compatible image endpoint.
 
 Needs [Rust](https://rustup.rs) and [uv](https://docs.astral.sh/uv/). It builds `pxf`,
 installs the `pixel-forge` command, creates `.env` and, if Claude Code is installed,
-connects it as an MCP server. Then fill in `.env`:
+connects it as an MCP server. For the commands that ask an image model, fill in `.env`:
 
 | `.env` | meaning |
 |---|---|
@@ -37,7 +59,9 @@ over stdio. Then just ask: *"draw a 24x24 red paper lantern on sweetie16, then m
 | `create_set` | a whole set (icons, items, tiles) in one picture, so it shares one style and palette |
 | `animate` | a finished sprite → a looping animation on the same canvas (sheet, GIF, WebP) |
 | `edit` | change one thing, same canvas and grid; answers before \| after |
-| `pixelize` | a picture you already have (another tool's render, an upscale) → a sprite; no model call |
+| `pixelize` | any picture, an SVG included → a sprite; no model call |
+| `moods` | a character's expressions → sprites on one grid and palette; no model call |
+| `move` | a sprite → breathing, blinking, hopping, walking loops; no model call |
 | `look`, `bundle`, `palettes` | view a PNG zoomed; frames → sheet + GIF; the preset palettes |
 
 Every tool answers with the files it wrote and a zoomed preview the agent can see.

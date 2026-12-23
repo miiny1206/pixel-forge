@@ -250,9 +250,95 @@ def graft():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def local():
+    """pixelize, moods and move with no model: a drawn face, reduced, rigged and animated"""
+    import contextlib, io
+    import numpy as np
+    from PIL import Image, ImageDraw
+    from pxf_pipeline import forge as F, motion, reduce as red, rig as rigs
+
+    def face(look):
+        im = Image.new('RGBA', (480, 480), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        ink, skin = (21, 23, 26, 255), (246, 208, 77, 255)
+        d.polygon([(200, 130), (190, 20), (290, 20), (280, 130)], fill=skin, outline=ink, width=16)   # a tuft
+        d.ellipse((60, 100, 420, 440), fill=skin, outline=ink, width=18)
+        for x in (150, 250):
+            if look == 'open':
+                d.ellipse((x, 210, x + 80, 290), fill=(255, 255, 255, 255), outline=ink, width=14)
+                d.ellipse((x + 30, 240, x + 52, 262), fill=ink)
+            else:
+                d.line((x, 250, x + 80, 250), fill=ink, width=16)
+        for x in (150, 270):
+            d.rectangle((x, 420, x + 50, 470), fill=ink)
+        return im
+    d = tempfile.mkdtemp(prefix='pxf_local_', dir=os.environ.get('PXF_TMP') or None)
+    try:
+        for look in ('open', 'shut'):
+            face(look).save(os.path.join(d, look + '.png'))
+        with contextlib.redirect_stdout(io.StringIO()):
+            a, b = F.moods([os.path.join(d, 'open.png'), os.path.join(d, 'shut.png')], os.path.join(d, 'out'), (48, 48))
+            one = F.pixelize(os.path.join(d, 'open.png'), os.path.join(d, 'one.png'), (48, 48))
+        assert a.size == (48, 48) and set(F.colours_of(a)) == {(21, 23, 26), (246, 208, 77), (255, 255, 255)}, F.colours_of(a)
+        differ = np.argwhere(np.any(np.array(a) != np.array(b), -1))
+        assert len(differ) and differ[:, 0].min() > 15 and differ[:, 0].max() < 34, 'moods differ outside the face'
+        assert F.colours_of(one) == F.colours_of(a)
+        k, f = red.grid_fit(one.resize((1024, 1024), Image.BICUBIC))
+        assert abs(k - 1024 / 48) < .3 and f > .45, ('the grid of a soft upscale', k, f)
+        assert red.grid_fit(face('open'))[1] < .35, 'a smooth drawing has no grid'
+
+        rig = rigs.build(a)
+        assert len(rig.eyes) == 2, rig.describe()
+        assert [l.kind for l in rig.limbs].count('top') == 1, rig.describe()
+        assert np.array_equal(rigs.pose(rig), rig.img), 'the rest pose is the sprite'
+        for name, m in motion.MOTIONS.items():
+            seq = motion.frames(rig, m)
+            assert len({f.size for f, _ in seq}) == 1 and len(seq) > 1, name
+            assert abs(sum(ms for _, ms in seq) - m['ms']) <= len(seq), name
+            r = motion.report(a, seq)
+            assert r == {'foreign_colours': 0, 'stray_pixels': 0}, (name, r)
+        for name in ('idle', 'happy', 'sad'):                      # the same on a finer grid
+            m = motion.MOTIONS[name]
+            seq = motion.frames(rig, m, smooth=4)
+            assert sum(ms for _, ms in seq) == m['ms'], name
+            assert all(f.width % 4 == 0 and f.height % 4 == 0 for f, _ in seq), name
+            assert motion.report(a.resize((192, 192), 0), seq) == {'foreign_colours': 0, 'stray_pixels': 0}, name
+        # the head travels: no step between two frames of a breath is as large as an art pixel
+        tops = [np.nonzero(np.array(f)[..., 3].any(1))[0].min() for f, _ in motion.frames(rig, motion.MOTIONS['idle'], smooth=4)]
+        assert max(abs(int(x) - int(y)) for x, y in zip(tops, tops[1:])) < 4, tops
+        curve = [[0, 0], [.3, 1], [.6, 3], [1, 0]]
+        run = [motion.at(curve, i / 200) for i in range(201)]
+        assert max(run) <= 3 and min(run) >= 0 and abs(motion.at(curve, .3) - 1) < 1e-6, 'curves stay between their keys'
+        assert motion.slope(curve, 1) > 0, 'no stop at a key on the way'
+        assert motion.blinks(['open'] * 5 + ['shut'] * 3 + ['open'] * 4, 33)[4] == 'half'
+        assert rigs.build(a, []).eyes == []
+        for bad in ({}, {'ms': 500, 'tracks': {'fly': [[0, 1]]}}, {'ms': 500, 'tracks': {'lift': [[.5, 1], [0, 1]]}},
+                    {'ms': 500, 'tracks': {'eyes': [[0, 'winking']]}}):
+            try:
+                motion.check(bad)
+            except SystemExit:
+                continue
+            raise AssertionError('accepted %r' % bad)
+        with contextlib.redirect_stdout(io.StringIO()):
+            motion.move(os.path.join(d, 'out', 'open.png'), os.path.join(d, 'mv'),
+                        {'name': 'bow', 'ms': 600, 'tracks': {'stretch': [[0, 0], [.5, -.12, 'out'], [1, 0]]}})
+        meta = json.load(open(os.path.join(d, 'mv', 'bow', 'sheet.json')))
+        assert len(meta['durations']) == meta['frames'] and 'fps' not in meta and meta['pixel'] == 4
+        with contextlib.redirect_stdout(io.StringIO()):
+            motion.move(os.path.join(d, 'out', 'open.png'), os.path.join(d, 'mv'), 'sleep')
+        meta = json.load(open(os.path.join(d, 'mv', 'sleep', 'sheet.json')))
+        sheet = Image.open(os.path.join(d, 'mv', 'sleep', 'sheet.png'))
+        rows = -(-meta['frames'] // meta['columns'])
+        assert sheet.width <= F.SHEET_MAX and sheet.size == (meta['columns'] * meta['frame_width'], rows * meta['frame_height'])
+        print('pixelize + moods + move, no model: ok')
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 if __name__ == '__main__':
     main()
     png_frames()
     forge()
     graft()
+    local()
     print('smoke test passed')

@@ -13,7 +13,9 @@
                                    [--palette SPEC] [--min-region N] [--lock x,y,w,h[;...]]
                                    [--model M]
     python -m pxf_pipeline pixelize <picture.png> <out.png> [--size WxH] [--palette SPEC | --colors N]
-                                   [--bg RRGGBB]
+                                   [--bg RRGGBB] [--method auto|snap|reduce]
+    python -m pxf_pipeline moods   <folder|a.png,b.svg,...> <outdir> [--size WxH]
+                                   [--palette SPEC | --colors N] [--bg RRGGBB]
     python -m pxf_pipeline bundle  <framedir> [--fps F] [--zoom K] [--out DIR]
     python -m pxf_pipeline palettes
 
@@ -35,10 +37,15 @@ animate  turns one finished sprite into N frames of the same canvas. The sprite 
          only real motion moves; 0 keeps everything the model drew. --lock copies the
          given boxes (sprite pixels, after --pad) from the input into every frame.
 edit     one sprite, one change, same canvas, back on the sprite's own grid.
-pixelize the pixel steps of create on a picture you already have (another generator's
-         render, a soft upscale): snapped to the grid it was drawn on, the flat background
-         (--bg, else the border colour) keyed out, fitted into WxH if given, put on a palette.
+pixelize a picture you already have -> a sprite, no model call. If it was drawn on a grid
+         (another generator's pixel art, a soft upscale) it is snapped back onto that grid;
+         if not (an .svg, a smooth drawing or render) it is reduced to WxH (default 48x48)
+         keeping its lines, see reduce.py. --method forces one. The flat background (--bg,
+         else the border colour) is keyed out.
          Not for a sprite that is already one pixel per pixel: snap would read a grid in it.
+moods    several pictures of ONE character on the same canvas (its expressions, its outfits)
+         -> sprites on one grid, one palette, one position: where the pictures agree the
+         sprites are pixel for pixel the same, so swapping them moves only the face.
 bundle   frames -> sheet.png + sheet.json (a horizontal strip), anim.gif, anim.webp and
          zoomed previews; animate and create call it on their output.
 
@@ -289,20 +296,32 @@ def zoomed(im, k):
 def gif_frames(frames):
     """RGBA frames on one shared palette, index 0 transparent: a GIF has a single key
     colour, so it is reserved instead of hoping no art colour collides with it"""
-    cols = sorted({p[:3] for f in frames for p in pixels(f) if p[3] >= 128})[:255]
-    index = {c: i + 1 for i, c in enumerate(cols)}
-    flat = [0, 0, 0] + [v for c in cols for v in c]
-    out = []
+    import numpy as np
+    codes = []
     for f in frames:
-        p = Image.new('P', f.size)
-        p.putdata([index.get(px[:3], 1) if px[3] >= 128 else 0 for px in pixels(f)])
+        a = np.asarray(f.convert('RGBA')).astype(int)
+        codes.append(np.where(a[..., 3] >= 128, a[..., 0] << 16 | a[..., 1] << 8 | a[..., 2], -1))
+    cols = np.unique(np.concatenate([np.unique(c) for c in codes]))
+    cols = cols[cols >= 0][:255]
+    flat = [0, 0, 0] + [int(v) for c in cols for v in (c >> 16, c >> 8 & 255, c & 255)]
+    out = []
+    for c in codes:
+        at = np.searchsorted(cols, c).clip(0, max(0, len(cols) - 1))
+        known = cols[at] == c if len(cols) else np.zeros(c.shape, bool)
+        p = Image.fromarray(np.where(c < 0, 0, np.where(known, at + 1, 1)).astype(np.uint8), 'P')
         p.putpalette(flat + [0] * (768 - len(flat)))
         p.info['transparency'] = 0
         out.append(p)
     return out
 
 
-def bundle(framedir, fps=8, zoom=8, out=None):
+SHEET_MAX = 4096         # px: a texture this wide loads on any phone or GPU
+
+
+def bundle(framedir, fps=8, zoom=8, out=None, durations=None, pixel=1):
+    """durations: ms per frame, for a loop with holds; else every frame lasts 1/fps. A strip that
+    would be wider than SHEET_MAX wraps into rows ("columns" in sheet.json). pixel: image pixels
+    per art pixel, noted there too."""
     files = sorted(f for f in glob.glob(os.path.join(framedir, '*.png')))
     if not files:
         raise SystemExit('no PNG frames in %s' % framedir)
@@ -316,19 +335,30 @@ def bundle(framedir, fps=8, zoom=8, out=None):
         canvas.append(c)
     out = out or framedir
     os.makedirs(out, exist_ok=True)
-    sheet = Image.new('RGBA', (w * len(canvas), h), (0, 0, 0, 0))
+    cols = min(len(canvas), max(1, SHEET_MAX // w))
+    sheet = Image.new('RGBA', (w * cols, h * math.ceil(len(canvas) / cols)), (0, 0, 0, 0))
     for i, f in enumerate(canvas):
-        sheet.paste(f, (i * w, 0))
+        sheet.paste(f, (i % cols * w, i // cols * h))
     sheet.save(os.path.join(out, 'sheet.png'))
-    json.dump({'frame_width': w, 'frame_height': h, 'frames': len(canvas), 'fps': fps,
-               'files': [os.path.basename(f) for f in files]},
-              open(os.path.join(out, 'sheet.json'), 'w'), indent=1)
-    ms = int(round(1000 / fps))
-    for name, k in (('anim', 1), ('anim@%dx' % zoom, zoom)):
+    meta = {'frame_width': w, 'frame_height': h, 'frames': len(canvas), 'fps': fps,
+            'files': [os.path.basename(f) for f in files]}
+    if cols < len(canvas):
+        meta['columns'] = cols
+    if pixel > 1:
+        meta['pixel'] = pixel
+    if durations:
+        del meta['fps']
+        meta['durations'] = durations
+    json.dump(meta, open(os.path.join(out, 'sheet.json'), 'w'), indent=1)
+    ms = durations or int(round(1000 / fps))
+    for name, k in (('anim', 1), ('anim@%dx' % zoom, zoom))[:2 if zoom > 1 else 1]:
         big = [zoomed(f, k) for f in canvas]
         g = gif_frames(big)
+        # a gif counts in 1/100 s: round where each frame ends, not each frame, so the loop keeps its length
+        ends = [round(sum(durations[:i]) / 10) * 10 for i in range(len(big) + 1)] if durations else None
         g[0].save(os.path.join(out, name + '.gif'), save_all=True, append_images=g[1:],
-                  duration=ms, loop=0, disposal=2, transparency=0)
+                  duration=[max(20, b - a) for a, b in zip(ends, ends[1:])] if ends else ms,
+                  loop=0, disposal=2, transparency=0)
         big[0].save(os.path.join(out, name + '.webp'), save_all=True, append_images=big[1:],
                     duration=ms, loop=0, lossless=True)
     return os.path.join(out, 'sheet.png')
@@ -374,25 +404,60 @@ def edge_colour(im):
     return tohex(max(set(border), key=border.count))
 
 
-def pixelize(src, dst, dims=None, pal_spec=None, colours=16, bg=None):
-    """any off-grid picture (another tool's render, a soft upscale) -> a sprite with the pixel
-    steps of create and no model call. The background is `bg`, else the border colour of an
+def pixelize(src, dst, dims=None, pal_spec=None, colours=16, bg=None, method='auto'):
+    """a picture -> a sprite with no model call: `snap` for one that was drawn on a grid
+    (another tool's pixel art, a soft upscale), `reduce` for one that was not (an SVG, a smooth
+    drawing); `auto` looks for the grid. The background is `bg`, else the border colour of an
     opaque picture; a transparent one is keyed already."""
+    from . import reduce as red
     pal = palette(pal_spec)
-    im = Image.open(src).convert('RGBA')
-    if not bg:
-        bg = edge_colour(im) if im.getchannel('A').getextrema()[0] == 255 else pick_background(pal)[0]
+    im = red.load(src)
+    if method == 'auto':
+        cell, fit_ = red.grid_fit(im)
+        method = 'snap' if fit_ >= .45 and not str(src).lower().endswith('.svg') else 'reduce'
+        print('%s: %s' % (os.path.basename(str(src)), 'drawn on a grid of about %.1f px, snapping to it' % cell
+                          if method == 'snap' else 'no pixel grid, reducing'))
     work = os.path.splitext(dst)[0] + '_work'
     os.makedirs(work, exist_ok=True)
-    raw = os.path.join(work, 'raw.png')
-    im.save(raw)
-    art = snap_art(raw, bg)
-    art = fit(art, *dims) if dims else trim(art)
-    art = to_palette(art, pal) if pal else reduce_colours(art, colours)
+    if method == 'reduce':
+        art = red.reduce(im, *(dims or (48, 48)), colours, pal, bg=hexrgb(bg) if bg else None)
+    else:
+        if not bg:
+            bg = edge_colour(im) if im.getchannel('A').getextrema()[0] == 255 else pick_background(pal)[0]
+        raw = os.path.join(work, 'raw.png')
+        im.save(raw)
+        art = snap_art(raw, bg)
+        art = fit(art, *dims) if dims else trim(art)
+        art = to_palette(art, pal) if pal else reduce_colours(art, colours)
     art.save(dst)
     zoomed(art, 8).save(os.path.join(work, 'preview@8x.png'))
     print('%s: %dx%d, %d colours' % (dst, art.width, art.height, len(colours_of(art))))
     return art
+
+
+def moods(src, outdir, dims=(48, 48), pal_spec=None, colours=16, bg=None):
+    """pictures of one character -> sprites that share grid, palette and position"""
+    from . import reduce as red
+    if isinstance(src, (list, tuple)):
+        files = list(src)
+    elif os.path.isdir(src):
+        files = sorted(f for e in ('png', 'svg', 'webp') for f in glob.glob(os.path.join(src, '*.' + e)))
+    else:
+        files = [f for f in src.split(',') if f.strip()]
+    if not files:
+        raise SystemExit('no pictures in %s' % src)
+    names = [os.path.splitext(os.path.basename(f))[0] for f in files]
+    if len(set(names)) < len(names):
+        raise SystemExit('two pictures share a name: %s' % sorted(names))
+    arts = red.reduce_set([red.load(f) for f in files], *dims, colours, palette(pal_spec),
+                          bg=hexrgb(bg) if bg else None)
+    os.makedirs(outdir, exist_ok=True)
+    for name, art in zip(names, arts):
+        art.save(os.path.join(outdir, name + '.png'))
+    contact(arts, os.path.join(outdir, 'moods_contact.png'), zoom=4)
+    print('%s: %d sprites %dx%d, %d colours' % (outdir, len(arts), dims[0], dims[1],
+                                               len({c for a in arts for c in colours_of(a)})))
+    return arts
 
 
 def create(outdir, prompt, dims=(32, 32), variants=1, pal_spec=None, colours=16, style=None,
@@ -626,7 +691,11 @@ def main(command, argv=None):
     if command == 'pixelize' and len(pos) >= 2:
         dims = _opt(argv, '--size')
         pixelize(pos[0], pos[1], size(dims) if dims else None, _opt(argv, '--palette'),
-                 _opt(argv, '--colors', 16, int), _opt(argv, '--bg'))
+                 _opt(argv, '--colors', 16, int), _opt(argv, '--bg'), _opt(argv, '--method', 'auto'))
+        return
+    if command == 'moods' and len(pos) >= 2:
+        moods(pos[0], pos[1], size(_opt(argv, '--size', '48x48')), _opt(argv, '--palette'),
+              _opt(argv, '--colors', 16, int), _opt(argv, '--bg'))
         return
     if command == 'edit' and len(pos) >= 2 and prompt:
         edit(pos[0], pos[1], prompt, _opt(argv, '--palette'), _opt(argv, '--model'),

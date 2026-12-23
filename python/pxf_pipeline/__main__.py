@@ -6,7 +6,11 @@ single sprite (no project.json, see forge.py):
   create <outdir> --prompt TEXT   draw a new sprite from text
   animate <sprite> <outdir> ...   one sprite -> N frames on a fixed canvas
   edit <sprite> <out> --prompt    change one sprite, same canvas and grid
-  pixelize <picture> <out>        an off-grid picture -> a sprite, no model call
+
+  no model, no key, all on this machine:
+  pixelize <picture> <out>        any picture (.svg too) -> a sprite
+  moods <folder> <outdir>         a character's expressions -> sprites on one grid
+  move <sprite> <outdir>          a sprite -> idle, happy, walk ... loops, see motion.py
   bundle <framedir>               frames -> sheet + json + gif/webp previews
   palettes                        the preset palettes
 
@@ -33,16 +37,19 @@ COMMANDS = ['prepare', 'plan', 'batch', 'autorun', 'smooth', 'transplant', 'graf
             'leftover', 'crops', 'finish', 'export', 'backend', 'asebridge']
 
 
-FORGE = ['create', 'animate', 'edit', 'pixelize', 'bundle', 'palettes']
+FORGE = ['create', 'animate', 'edit', 'pixelize', 'moods', 'bundle', 'palettes']
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS + FORGE + ['mcp']:
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS + FORGE + ['move', 'mcp']:
         raise SystemExit(__doc__)
     name = sys.argv.pop(1)
     if name == 'mcp':
         from . import mcp_server
         return mcp_server.main()
+    if name == 'move':
+        from . import motion
+        return motion.main()
     if name in FORGE:
         from . import forge
         return forge.main(name)
