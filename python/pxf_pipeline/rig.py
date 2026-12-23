@@ -270,7 +270,8 @@ def eye(img, code, b):
     cols, n = np.unique(code[ring], return_counts=True)
     rank = sorted(zip(n.tolist(), cols.tolist()), reverse=True)
     # an eye drawn with an ink ring sits in skin, not in ink
-    skin = next((c for k, c in rank if .3 <= L(c) and k >= .2 * n.sum()), rank[0][1])
+    # (a heavy outline or a hat's brim can be most of what is near it: a tenth of skin is enough)
+    skin = next((c for k, c in rank if .3 <= L(c) and k >= .1 * n.sum()), rank[0][1])
     rgb = lambda c: np.array([c >> 16, c >> 8 & 255, c & 255, 255], np.uint8)
     pool = np.unique(code[mask]).tolist()
     ink = min(pool, key=L) if L(skin) > .3 else max(np.unique(code[m]).tolist(), key=L)

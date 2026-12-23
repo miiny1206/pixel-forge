@@ -11,6 +11,8 @@ single sprite (no project.json, see forge.py):
   pixelize <picture> <out>        any picture (.svg too) -> a sprite
   moods <folder> <outdir>         a character's expressions -> sprites on one grid
   move <sprite> <outdir>          a sprite -> idle, happy, walk ... loops, see motion.py
+  puppet <parts.svg> <outdir>     a character drawn in parts -> parts that move on their own,
+                                  see puppet.py
   bundle <framedir>               frames -> sheet + json + gif/webp previews
   palettes                        the preset palettes
 
@@ -41,7 +43,7 @@ FORGE = ['create', 'animate', 'edit', 'pixelize', 'moods', 'bundle', 'palettes']
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS + FORGE + ['move', 'mcp']:
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS + FORGE + ['move', 'puppet', 'mcp']:
         raise SystemExit(__doc__)
     name = sys.argv.pop(1)
     if name == 'mcp':
@@ -50,6 +52,9 @@ def main():
     if name == 'move':
         from . import motion
         return motion.main()
+    if name == 'puppet':
+        from . import puppet
+        return puppet.main()
     if name in FORGE:
         from . import forge
         return forge.main(name)

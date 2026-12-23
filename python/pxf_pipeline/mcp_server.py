@@ -14,7 +14,7 @@ from PIL import Image as PILImage
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import forge, motion as motions
+from . import forge, motion as motions, puppet as puppets
 
 server = MCPServer('pixel-forge', instructions=(
     'Pixel art that stays pixel art: every result is on one grid, on a palette, with real '
@@ -23,7 +23,9 @@ server = MCPServer('pixel-forge', instructions=(
     'changes one thing. These need no model and no key: pixelize turns any picture, an SVG '
     'you write yourself included, into a sprite; moods does the same for a character\'s '
     'expressions, on one grid; move makes a sprite breathe, blink, hop, walk, in motions you '
-    'can also write yourself, and never redraws it, so prefer it to animate; look shows any PNG zoomed. Palette specs: '
+    'can also write yourself, and never redraws it, so prefer it to animate; puppet does it for a character you draw as an SVG in parts, '
+    'whose head, ears, arms and eyes then move on their own: the best-looking way when you draw the '
+    'character yourself; look shows any PNG zoomed. Palette specs: '
     'a preset (see palettes), comma-separated hex, or a PNG/folder whose colours are the palette.'))
 
 
@@ -176,6 +178,38 @@ def move(sprite: str, outdir: str, motion: str = 'idle', custom: dict | None = N
     forge.contact([PILImage.open(os.path.join(fdir, f)) for f in some], shown, zoom=max(1, 3 // smooth))
     files = [os.path.join(outdir, n, f) for n in names for f in ('sheet.png', 'sheet.json', 'anim.webp')]
     return _answer(log, files + [os.path.join(outdir, 'rig.json')], shown)
+
+
+@server.tool()
+def puppet(svg: str, outdir: str, motion: str = 'all', custom: dict | None = None, wear: dict | None = None,
+           colors: int = 16, smooth: int = 4, fps: int = 30):
+    """Animate a character drawn in PARTS, with no model call: the head turns, ears and whiskers
+    lag, arms rise, the tail wags. Far more alive than `move`, which has one flat picture to work
+    with, so when you draw the character yourself, draw it for this.
+
+    svg: <svg viewBox data-cell="units per art pixel" data-ground="y" data-neck="x,y"> with one
+    <g data-part="NAME"> per part in painting order. Attributes of a part: data-on="head",
+    data-depth (how far it slides as the head turns: 1 nose, 0 skull, negative behind),
+    data-pivot="x,y" with data-angles="-16,-8,0,8,16" for a part that swings, data-loose (how much
+    it swings by itself, negative on the left side), data-hop (a hat). Inside a part, one
+    <g data-look="NAME"> per look, the first at rest: eyes open, left, right, half, shut, happy, sad, sleep;
+    mouth flat, smug, happy, sad, sleep; whatever is missing is skipped. examples/dragon/puppet.svg is one.
+
+    motion: idle, happy, sad, sleep, wave, or all. custom: {"name", "ms", "loop", "tracks":
+    {track: [[time 0..1, value, ease], ...]}} with tracks lift, bob, nod (art pixels), breath,
+    squash (shares of the height), turn (-1..1), swing.PART (degrees), x.PART, y.PART, look.PART.
+    wear: {"hat": "crown"} keeps a part on one look. Also writes atlas.png + puppet.json, for an
+    app that draws the parts itself at its screen's own rate."""
+    outdir = _path(outdir)
+    log = _run(puppets.puppet, _path(svg), outdir, custom or motion, wear or None, colors, smooth, fps)
+    names = [custom.get('name', 'custom')] if custom else list(puppets.MOTIONS) if motion == 'all' else motion.split(',')
+    fdir = os.path.join(outdir, names[0], 'frames')
+    shown = os.path.join(outdir, names[0], 'frames_contact.png')
+    files = sorted(os.listdir(fdir))
+    some = [files[i * len(files) // 10] for i in range(10)] if len(files) > 10 else files
+    forge.contact([PILImage.open(os.path.join(fdir, f)) for f in some], shown, zoom=max(1, 3 // smooth))
+    out = [os.path.join(outdir, n, f) for n in names for f in ('sheet.png', 'sheet.json', 'anim.webp')]
+    return _answer(log, [os.path.join(outdir, f) for f in ('atlas.png', 'puppet.json')] + out, shown)
 
 
 @server.tool()

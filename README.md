@@ -16,9 +16,10 @@ an SVG or any picture becomes a sprite, and the sprite moves, on your machine.
 pixel-forge pixelize dragon.svg dragon.png --size 64x64      # any picture -> a sprite
 pixel-forge moods faces/ out/faces --size 64x64              # its expressions, on one grid
 pixel-forge move dragon.png out/dragon --motion all          # idle, happy, walk, sleep ...
+pixel-forge puppet dragon.svg out/dragon                     # an SVG in parts -> a character that acts
 ```
 
-![a sprite and its loops, made without a model](docs/move.png)
+![a character in parts: looking about, a hop, a sob, a nap](docs/puppet.png)
 
 - **pixelize** picks the colours, tries every position of the pixel grid, keeps lines thinner
   than a pixel and cleans the outline. Detailed faces want 48x48 or more.
@@ -28,8 +29,12 @@ pixel-forge move dragon.png out/dragon --motion all          # idle, happy, walk
   frames come out 4x the sprite's size; `--smooth 1` keeps to whole pixels, for a game with a
   strict grid. Twelve motions are built in; a new one is a few lines of
   JSON (see `pixel-forge move`), which an agent can write from a sentence.
-- It cannot turn a character round or draw a pose the sprite does not hold. That is what
-  `animate`, with a model, is for.
+- **puppet** is for a character drawn as an SVG in parts, by hand or by an agent. Each part
+  becomes pixels once; then the head turns with depth, ears and whiskers lag behind, arms go up,
+  eyes look about, hats hop. `atlas.png` + `puppet.json` let an app draw the parts itself at its
+  screen's own rate, from a few KB. See [examples/dragon](examples/dragon) and
+  `pixel-forge puppet`.
+- Neither draws a pose that is not in the art. That is what `animate`, with a model, is for.
 
 ## Install
 
@@ -62,6 +67,7 @@ over stdio. Then just ask: *"draw a 24x24 red paper lantern on sweetie16, then m
 | `pixelize` | any picture, an SVG included → a sprite; no model call |
 | `moods` | a character's expressions → sprites on one grid and palette; no model call |
 | `move` | a sprite → breathing, blinking, hopping, walking loops; no model call |
+| `puppet` | an SVG in parts → a character whose head, ears, arms and eyes move on their own; no model call |
 | `look`, `bundle`, `palettes` | view a PNG zoomed; frames → sheet + GIF; the preset palettes |
 
 Every tool answers with the files it wrote and a zoomed preview the agent can see.

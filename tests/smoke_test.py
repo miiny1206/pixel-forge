@@ -311,6 +311,13 @@ def local():
         assert max(run) <= 3 and min(run) >= 0 and abs(motion.at(curve, .3) - 1) < 1e-6, 'curves stay between their keys'
         assert motion.slope(curve, 1) > 0, 'no stop at a key on the way'
         assert motion.blinks(['open'] * 5 + ['shut'] * 3 + ['open'] * 4, 33)[4] == 'half'
+        # a hat's brim right over the eyes: closing them must show skin, never a black blot
+        brim = np.array(a)
+        eyes = [e['box'] for e in rig.eyes]
+        top = min(y for _, y, _, _ in eyes)
+        brim[top - 3:top] = np.where(brim[top - 3:top, :, 3:] > 0, (21, 23, 26, 255), brim[top - 3:top])
+        capped = rigs.build(Image.fromarray(brim.astype(np.uint8)), eyes)
+        assert all(tuple(e['fill'][:3]) == (246, 208, 77) for e in capped.eyes), [e['fill'] for e in capped.eyes]
         assert rigs.build(a, []).eyes == []
         for bad in ({}, {'ms': 500, 'tracks': {'fly': [[0, 1]]}}, {'ms': 500, 'tracks': {'lift': [[.5, 1], [0, 1]]}},
                     {'ms': 500, 'tracks': {'eyes': [[0, 'winking']]}}):
@@ -335,10 +342,60 @@ def local():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def puppet():
+    """a character in parts: pieces on one grid, a head that turns, a file an app can play"""
+    import contextlib, io
+    import numpy as np
+    from PIL import Image
+    from pxf_pipeline import puppet as pup
+    svg = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" data-cell="4" data-ground="116" data-neck="60,80">
+<g stroke="#15171A" stroke-width="6" fill="none">
+<g data-part="tail" data-pivot="84,100" data-angles="-20,0,20" data-loose="1"><path d="M84 100L108 92"/></g>
+<g data-part="body"><rect x="36" y="74" width="48" height="38" fill="#58B083"/></g>
+<g data-part="horn" data-on="head" data-depth="-.5"><path d="M50 34V14H70V34Z" fill="#F3C95B"/></g>
+<g data-part="head" data-on="head"><rect x="28" y="30" width="64" height="50" fill="#58B083"/></g>
+<g data-part="eyes" data-on="head" data-depth="1"><g data-look="open"><path d="M46 50V60M74 50V60"/></g><g data-look="shut" display="none"><path d="M42 56H52M68 56H78"/></g></g>
+<g data-part="hat" data-on="head" data-hop="1"><g data-look="none"></g><g data-look="cap" data-hides="horn" display="none"><path d="M34 32V20H86V32Z" fill="#E4573D"/></g></g>
+</g></svg>'''
+    d = tempfile.mkdtemp(prefix='pxf_puppet_', dir=os.environ.get('PXF_TMP') or None)
+    try:
+        path = os.path.join(d, 'doll.svg')
+        open(path, 'w').write(svg)
+        look = {'name': 'look', 'ms': 600, 'loop': True, 'tracks': {
+            'turn': [[0, -1], [.5, 1], [1, -1]], 'look.eyes': [[0, 'open'], [.9, 'shut']], 'swing.tail': [[0, 20], [.5, -20], [1, 20]]}}
+        with contextlib.redirect_stdout(io.StringIO()):
+            p, acts = pup.puppet(path, os.path.join(d, 'out'), look, {'hat': 'cap'}, smooth=2)
+        assert len(p.pal) == 4 and (p.w, p.h) == (30, 30), p.pal
+        act = acts['look']
+        x = act['parts']['eyes'][0]
+        assert x[0] < -1 and x.max() > 1 and act['parts']['horn'][0][0] > 0, 'the face goes one way, what is behind the other'
+        assert {act['parts']['tail'][3][0], act['parts']['tail'][3][9]} == {0, 2} and act['parts']['eyes'][2][-1] == 'shut'
+        full = p.frame(act, 0, {'hat': 'cap'}, 2)
+        assert {tuple(c) for c in full[full[..., 3] > 0][:, :3].tolist()} == {(21, 23, 26), (88, 176, 131), (228, 87, 61)}, 'the horn is under the cap'
+        meta = json.load(open(os.path.join(d, 'out', 'puppet.json')))
+        atlas = Image.open(os.path.join(d, 'out', 'atlas.png')).convert('RGBA')
+        head = next(q for q in meta['parts'] if q['name'] == 'head')['pieces'][0][0]
+        assert np.array_equal(np.array(atlas.crop((head[0], head[1], head[0] + head[2], head[1] + head[3]))), p.pieces['head', '', 0][0])
+        assert meta['motions']['look']['samples'] == 18 and len(meta['motions']['look']['head'][0]) == 18
+        with contextlib.redirect_stdout(io.StringIO()):
+            pup.puppet(path, os.path.join(d, 'all'), 'happy,sad', smooth=1)        # looks it has not got are skipped
+        for bad in (svg.replace('data-cell="4"', ''), svg.replace('data-cell="4"', 'data-cell="7"'), svg.replace('data-pivot="84,100"', '')):
+            open(path, 'w').write(bad)
+            try:
+                pup.Puppet(path)
+            except SystemExit:
+                continue
+            raise AssertionError('accepted a broken puppet')
+        print('puppet: ok')
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 if __name__ == '__main__':
     main()
     png_frames()
     forge()
     graft()
     local()
+    puppet()
     print('smoke test passed')

@@ -19,6 +19,9 @@ Every frame is made of the sprite's own pixels, moved. How finely is --smooth:
 
 Frames that come out the same become one longer hold.
 
+The sprite stays one flat picture, so it can breathe and hop but not turn its head. For a character
+drawn in parts (an SVG), `pixel-forge puppet` moves the parts themselves and looks far more alive.
+
 A motion file (what an agent writes to make a new one):
 
     {"ms": 900, "tracks": {
@@ -48,7 +51,7 @@ from . import forge, rig as rigs
 BLINK = [[0, 'open'], [.88, 'shut'], [.925, 'open']]
 MOTIONS = {
     'idle': {'ms': 2800, 'tracks': {
-        'stretch': [[0, 0], [.45, .03], [1, 0]], 'lean': [[0, -.008], [.5, .008], [1, -.008]],
+        'stretch': [[0, 0], [.45, .03], [1, 0]],
         'top': [[0, -.012], [.55, .016], [1, -.012]], 'side': [[0, .01], [.52, -.016], [1, .01]], 'eyes': BLINK}},
     'happy': {'ms': 960, 'tracks': {
         'stretch': [[0, 0], [.15, -.11], [.27, .10], [.47, -.01], [.67, .07], [.77, -.12], [.89, .025], [1, 0]],
@@ -75,13 +78,13 @@ MOTIONS = {
         'eyes': [[0, 'shut'], [.86, 'open']]}},
     'sad': {'ms': 3000, 'tracks': {
         'stretch': [[0, -.06], [.32, -.09], [.44, -.045], [.58, -.085], [1, -.06]],
-        'lean': [[0, .018], [.5, .032], [1, .018]], 'top': [[0, .015], [.5, .035], [1, .015]],
+        'top': [[0, .015], [.5, .035], [1, .015]],
         'side': [[0, .04], [.5, .06], [1, .04]], 'eyes': [[0, 'sad']]}},
     'sleep': {'ms': 4000, 'tracks': {
-        'stretch': [[0, -.06], [.46, -.005], [1, -.06]], 'lean': [[0, .012], [.5, .028], [1, .012]],
+        'stretch': [[0, -.06], [.46, -.005], [1, -.06]],
         'top': [[0, .025], [.5, .05], [1, .025]], 'side': [[0, .035], [.5, .015], [1, .035]], 'eyes': [[0, 'shut']]}},
     'float': {'ms': 2800, 'tracks': {
-        'lift': [[0, .04], [.5, .14], [1, .04]], 'lean': [[0, 0], [.25, .025], [.75, -.025], [1, 0]], 'eyes': BLINK}},
+        'lift': [[0, .04], [.5, .14], [1, .04]], 'eyes': BLINK}},
     'shock': {'ms': 900, 'tracks': {
         'stretch': [[0, 0], [.09, -.12], [.21, .13], [.36, .03], [.5, .06], [.72, .015], [1, 0]],
         'lift': [[0, 0], [.13, 0], [.25, .11, 'out'], [.38, 0, 'in'], [1, 0, 'step']]}},

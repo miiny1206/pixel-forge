@@ -165,6 +165,56 @@ def clean(g, votes, dark):
     return g
 
 
+class Grid:
+    """one palette and one position of the pixel grid, for pictures reduced apart that must fit
+    together (the parts of a puppet). Pictures are SUB pixels a cell with one cell of room around."""
+
+    def __init__(self, pal):
+        self.pal = pal
+        self.lab = oklab(np.array(pal))
+        self.dark = {i + 1 for i in range(len(pal)) if self.lab[i][0] < .42}
+
+    def sums(self, art):
+        n = len(self.pal) + 1
+        lab = oklab(art[..., :3])
+        dist = np.stack([np.linalg.norm(lab - c, axis=2) for c in self.lab], 2)
+        label = np.where(art[..., 3] >= 128, dist.argmin(2) + 1, 0)
+        thin = thin_parts(label, n, SUB) & (label > 0)
+        weight = np.where(thin, np.where(np.isin(label, list(self.dark)), THIN, GLINT), 1.0)
+        return np.pad(np.stack([(label == c) * weight for c in range(n)], 2).cumsum(0).cumsum(1), ((1, 0), (1, 0), (0, 0)))
+
+    @staticmethod
+    def votes(s, py, px):
+        q = s[py::SUB, px::SUB]
+        return q[1:, 1:] - q[:-1, 1:] - q[1:, :-1] + q[:-1, :-1]
+
+    def phase(self, art):
+        """the position, up to one cell on, with the purest cells"""
+        s = self.sums(art)
+        best = {}
+        for py in range(SUB):
+            for px in range(SUB):
+                v = self.votes(s, py, px)
+                on = v.argmax(2) > 0
+                best[py, px] = (v.max(2) / v.sum(2))[on].mean() if on.any() else 0
+        return max(best, key=best.get)
+
+    def sprite(self, art, phase):
+        """RGBA, one pixel a cell, the room included; only the drawn corner is worked on"""
+        ys, xs = np.nonzero(art[..., 3])
+        H, W = art.shape[0] // SUB, art.shape[1] // SUB
+        out = np.zeros((H, W, 4), np.uint8)
+        if not len(ys):
+            return out
+        y0, x0 = max(0, ys.min() // SUB - 2), max(0, xs.min() // SUB - 2)
+        y1, x1 = min(H, ys.max() // SUB + 3), min(W, xs.max() // SUB + 3)
+        v = self.votes(self.sums(art[y0 * SUB:y1 * SUB, x0 * SUB:x1 * SUB]), *phase)
+        g = clean(v.argmax(2), v, self.dark)
+        lut = np.array([(0, 0, 0, 0)] + [tuple(c) + (255,) for c in self.pal], np.uint8)
+        out[y0:y0 + g.shape[0], x0:x0 + g.shape[1]] = lut[g]
+        return out
+
+
 def cut_out(im, bg=None):
     a = np.array(im.convert('RGBA'))
     if a[..., 3].min() == 255:
